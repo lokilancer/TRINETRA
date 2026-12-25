@@ -1,22 +1,22 @@
-"""Strict application allowlist."""
-import subprocess
+"""Strict allowlist application launcher. No shell=True."""
+from __future__ import annotations
 import platform
+import subprocess
 
-
-APPLICATIONS = {
+ALLOWLIST = {
     "notepad": ["notepad.exe"],
     "calc": ["calc.exe"],
 }
 
 
-def launch_application(name: str) -> str:
-    key = name.strip().casefold()
-    if key not in APPLICATIONS:
-        return "Application not allowed. Available: notepad, calc."
+def launch(name: str) -> str:
+    key = name.strip().lower()
+    if key not in ALLOWLIST:
+        return f"Application '{name}' is not on the allowlist."
     if platform.system() != "Windows":
-        return "Application launching is supported only on Windows."
+        return "Application launching is Windows-only."
     try:
-        subprocess.Popen(APPLICATIONS[key], shell=False, close_fds=True)
-        return f"Started {key}."
-    except OSError:
-        return f"Could not start {key}. Check that it is available on this PC."
+        subprocess.Popen(ALLOWLIST[key], shell=False)
+        return f"Launched {key}."
+    except OSError as e:
+        return f"Launch failed: {e}"
