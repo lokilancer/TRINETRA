@@ -84,6 +84,7 @@ The project focuses on:
 * Symlink and Windows junction checks.
 * Protected configuration and runtime directories.
 * No `shell=True` execution.
+
 ## 🎮 Telegram Commands
 
 | Command | Description |
@@ -106,6 +107,14 @@ The project focuses on:
 | `/hibernate` | Request hibernation |
 | `/confirm_hibernate` | Confirm hibernation |
 | `/cancel_power` | Cancel pending power action |
+| `/processes` | Top-N processes by CPU (read-only) |
+| `/drives` | Drive usage information |
+| `/wifi` | Wi-Fi interface information |
+| `/volume up\|down\|mute\|unmute\|set <0-100>` | Master volume control |
+| `/brightness <0-100>` | Display brightness |
+| `/logs` | Tail activity log |
+| `/autostart [enable\|disable]` | Manage auto-start |
+| `/screenshot_interval <seconds\|stop>` | Scheduled screenshots |
 
 ⚠️ Power commands require their corresponding settings to be enabled. They are disabled by default in `.env.example`.
 
@@ -127,168 +136,12 @@ TRINETRA/
 │   ├── filesystem.py
 │   ├── monitoring.py
 │   ├── power.py
-│   └── security.py
+│   ├── security.py
+│   ├── audio.py
+│   ├── display.py
+│   ├── activity_log.py
+│   └── autostart.py
 │
 └── tests/
-    └── test_security.py
-```
-
-## 🛠️ Installation
-
-### Requirements
-
-- Windows 10 or later.
-- Python 3.14.7.
-- A Telegram account.
-- Internet connection.
-
-### 1️⃣ Get the project
-
-```cmd
-git clone YOUR_REPOSITORY_URL
-cd TRINETRA
-```
-
-Replace `YOUR_REPOSITORY_URL` with your repository's actual Git URL.
-
-Alternatively, download and extract the repository ZIP.
-
-### 2️⃣ Create a virtual environment
-
-```cmd
-python -m venv .venv
-.venv\Scripts\activate
-```
-
-### 3️⃣ Install dependencies
-
-```cmd
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
-
-### 4️⃣ Configure TRINETRA
-
-Copy the example configuration:
-
-```cmd
-copy .env.example .env
-```
-
-Open the configuration:
-
-```cmd
-notepad .env
-```
-
-Configure your own values:
-
-| Setting | Purpose |
-|---|---|
-| `BOT_TOKEN` | Your Telegram bot token |
-| `AUTHORIZED_USER_ID` | Your numeric Telegram user ID |
-| `PC_ROOT` | The permitted PC folder |
-| `MAX_DOWNLOAD_MB` | Maximum download size |
-| `ENABLE_SCREENSHOTS` | Enable or disable screenshots |
-| `ENABLE_SHUTDOWN` | Enable or disable shutdown |
-| `ENABLE_HIBERNATE` | Enable or disable hibernation |
-
-Example permitted folder:
-
-```ini
-PC_ROOT=C:\TRINETRA-DATA
-```
-
-Create that folder before starting the bot.
-
-🔐 **Never publish your `.env` file or share your Telegram bot token.**
-
-### 5️⃣ Start TRINETRA
-
-```cmd
-python bot.py
-```
-
-Open your Telegram bot and send:
-
-```text
-/start
-```
-
-## 🧪 Security Testing
-
-Run the included tests:
-
-```cmd
-python -m unittest discover -s tests -v
-```
-
-Some symlink and junction tests may be skipped if Windows does not permit their creation in the current environment.
-
-## 🗺️ Development Roadmap
-
-Features being considered for future releases:
-
-| Feature | Status |
-|---|---|
-| 📊 Extended system dashboard | 🟡 Planned |
-| 💾 Drive information | 🟡 Planned |
-| ⚙️ Read-only process monitor | 🟡 Planned |
-| 📶 Wi-Fi connection information | 🟡 Planned |
-| ⏱️ Extended uptime information | 🟡 Planned |
-| 🔊 Optional volume control | 🟡 Planned |
-| 🌗 Optional brightness control | 🟡 Planned |
-| 📝 Improved activity logging | 🟡 Planned |
-| 🚀 Optional Windows auto-start | 🟡 Planned |
-| 🖥️ Local desktop management dashboard | 🔵 Future idea |
-
-*Planned features are not currently implemented.*
-
-## 🛡️ Security & Limitations
-
-TRINETRA is designed for computers you own or are authorized to administer.
-
-Important limitations:
-
-- Python path checks are not a kernel-level filesystem sandbox.
-- Local processes with sufficient permissions may still interfere with filesystem operations.
-- Screenshots require an interactive desktop session.
-- The computer must be awake and connected to the internet to receive Telegram commands.
-- Shutdown and hibernation affect the entire computer.
-- This project has not undergone an independent security audit.
-
-Keep the bot private while developing and testing it. Use a dedicated Windows account with appropriate filesystem permissions for stronger isolation.
-
-## 🤝 Contributing
-
-Suggestions, bug reports and improvements are welcome.
-
-Before contributing:
-
-1. Keep credentials and personal information out of commits.
-2. Preserve the authorization checks.
-3. Do not introduce arbitrary command execution.
-4. Add tests for security-sensitive changes.
-5. Document new commands and configuration options.
-
-## 💡 Inspiration
-
-TRINETRA explores ideas from the wider open-source PC management ecosystem, including:
-
-- [ControlMasterBot](https://github.com/HaykasarHarutyunyan/ControlMasterBot)
-- [Telegram-PC-Controller-Bot](https://github.com/Nothing-dot-exe/Telegram-PC-Controller-Bot)
-
-TRINETRA has its own implementation and security-focused design goals.
-
-## 🏆 Project Philosophy
-
-**MONITOR → MANAGE → PROTECT**
-
-Built around controlled access, modular Python code and responsible PC management.
-
----
-
-<p align="center">
-  <strong>🤖 TRINETRA</strong><br>
-  <em>One PC. One authorized operator. Controlled access.</em>
-</p>
+    ├── test_security.py
+    └── test_extended_features.py
