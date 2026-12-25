@@ -1,5 +1,6 @@
 """TRINETRA — Telegram remote PC controller."""
 from __future__ import annotations
+import asyncio
 import io
 from pathlib import Path
 
@@ -173,22 +174,22 @@ async def cancel_power(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def processes(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _deny_if_disabled(update, config.ENABLE_PROCESS_MONITOR, "Process monitor"):
         return
-    await update.message.reply_text(
-        monitoring.get_top_processes(config.PROCESS_LIST_LIMIT),
-        parse_mode="Markdown",
-    )
+    text = await asyncio.to_thread(monitoring.get_top_processes, config.PROCESS_LIST_LIMIT)
+    await update.message.reply_text(text, parse_mode="Markdown")
 
 
 async def drives(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _deny_if_disabled(update, config.ENABLE_DRIVE_INFO, "Drive info"):
         return
-    await update.message.reply_text(monitoring.get_drive_info(), parse_mode="Markdown")
+    text = await asyncio.to_thread(monitoring.get_drive_info)
+    await update.message.reply_text(text, parse_mode="Markdown")
 
 
 async def wifi(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _deny_if_disabled(update, config.ENABLE_WIFI_INFO, "Wi-Fi info"):
         return
-    await update.message.reply_text(monitoring.get_wifi_info(), parse_mode="Markdown")
+    text = await asyncio.to_thread(monitoring.get_wifi_info)
+    await update.message.reply_text(text, parse_mode="Markdown")
 
 
 async def volume(update: Update, context: ContextTypes.DEFAULT_TYPE):
