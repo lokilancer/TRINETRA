@@ -34,47 +34,56 @@ The project focuses on:
 ## 🚀 Features
 
 ### 📊 System Monitoring
-- 🖥️ Computer and operating system status.
-- ⚡ CPU usage.
-- 🧠 RAM usage.
-- 💾 System drive usage.
-- 🔋 Battery information.
-- ⏱️ System uptime.
+* Computer and operating system status.
+* CPU usage, RAM usage, system drive usage.
+* Battery information, system uptime.
 
 ### 🖥️ Desktop Monitoring
-- Capture a desktop screenshot.
-- Send the screenshot through Telegram.
-- Requires an interactive, logged-in Windows desktop session.
+* Capture a desktop screenshot.
+* Send the screenshot through Telegram.
+* Requires an interactive, logged-in Windows desktop session.
 
 ### 📂 File Management
-- Browse the configured permitted directory.
-- List files and folders.
-- Navigate between folders.
-- Download permitted files through Telegram.
-- Configurable download-size limit.
+* Browse the configured permitted directory.
+* List files and folders, navigate between folders.
+* Download permitted files through Telegram (configurable size limit).
 
 ### 🧰 Application Management
-- Launch approved applications.
-- Current application allowlist:
-  - Notepad
-  - Calculator
-- No arbitrary shell commands.
+* Launch approved applications: Notepad, Calculator.
+* No arbitrary shell commands.
 
 ### ⚡ Power Management
-- Shutdown request and confirmation workflow.
-- Hibernate request and confirmation workflow.
-- Cancel pending power actions.
-- Disabled by default in the example configuration.
+* Shutdown / hibernate request + confirmation workflow.
+* Cancel pending power actions.
+* Disabled by default in `.env.example`.
+
+### 📊 Extended Monitoring (opt-in)
+* `/processes` — Top-N processes by CPU (read-only, no kill capability).
+* `/drives` — All mounted drives with total/used/free and usage %.
+* `/wifi` — Connected Wi-Fi interface details (Windows only).
+
+### 🔊 Hardware Control (opt-in)
+* `/volume up|down|mute|unmute|set <0-100>` — Master volume.
+* `/brightness <0-100>` — Display brightness.
+
+### 📝 Activity Logging (opt-in)
+* `/logs` — Tail the append-only activity log (written under `PC_ROOT`).
+
+### 🚀 Auto-Start (opt-in)
+* `/autostart` — Show status.
+* `/autostart enable|disable` — Per-user Startup folder launcher (no registry writes).
+
+### ⏱️ Scheduled Screenshots (opt-in)
+* `/screenshot_interval <seconds>` — Repeat screenshot capture.
+* `/screenshot_interval stop` — Cancel.
 
 ### 🔐 Security
-- Authorized Telegram user ID verification.
-- Private-chat-only command handling.
-- Restricted filesystem root.
-- Path traversal protection.
-- Symlink and Windows junction checks.
-- Protected configuration and runtime directories.
-- No `shell=True` execution.
-
+* Authorized Telegram user ID verification.
+* Private-chat-only command handling.
+* Restricted filesystem root, path traversal protection.
+* Symlink and Windows junction checks.
+* Protected configuration and runtime directories.
+* No `shell=True` execution.
 ## 🎮 Telegram Commands
 
 | Command | Description |
