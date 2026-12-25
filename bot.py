@@ -2,11 +2,12 @@
 from __future__ import annotations
 import asyncio
 import io
+from html import escape as _esc
 from pathlib import Path
 
-from telegram import Update
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
-    Application, CommandHandler, ContextTypes,
+    Application, CommandHandler, CallbackQueryHandler, ContextTypes,
 )
 
 import config
@@ -37,40 +38,72 @@ async def _deny_if_disabled(update: Update, feature_on: bool, feature_name: str)
     return True
 
 
+def _main_menu() -> InlineKeyboardMarkup:
+    kb = [
+        [InlineKeyboardButton("📊 Status", callback_data="menu_status"),
+         InlineKeyboardButton("🖥️ System", callback_data="menu_system")],
+        [InlineKeyboardButton("⚙️ Processes", callback_data="menu_processes"),
+         InlineKeyboardButton("💾 Drives", callback_data="menu_drives")],
+        [InlineKeyboardButton("📶 Wi-Fi", callback_data="menu_wifi"),
+         InlineKeyboardButton("🖥️ Screenshot", callback_data="menu_screenshot")],
+        [InlineKeyboardButton("📂 Files", callback_data="menu_files"),
+         InlineKeyboardButton("📝 Logs", callback_data="menu_logs")],
+    ]
+    return InlineKeyboardMarkup(kb)
+
+
 # ------------------------------------------------------------------ existing commands
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not security.is_authorized(update) or not security.is_private_chat(update):
         return
-    await update.message.reply_text("TRINETRA online. Use /help.")
+    await update.message.reply_text(
+        "🟢 <b>TRINETRA online</b>\nTap a button below or send /help.",
+        parse_mode="HTML",
+        reply_markup=_main_menu(),
+    )
 
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not security.is_authorized(update) or not security.is_private_chat(update):
         return
-    await update.message.reply_text(
-        "/status /system /screenshot\n"
-        "/pwd /ls [folder] /cd <folder|..> /get <file>\n"
-        "/run notepad|calc\n"
-        "/shutdown /confirm_shutdown /hibernate /confirm_hibernate /cancel_power\n"
-        "/processes /drives /wifi\n"
-        "/volume up|down|mute|unmute|set <0-100>\n"
-        "/brightness <0-100>\n"
-        "/logs\n"
-        "/autostart [enable|disable]\n"
-        "/screenshot_interval <seconds|stop>"
+    text = (
+        "🤖 <b>TRINETRA — Commands</b>\n\n"
+        "📊 <b>Monitoring</b>\n"
+        "<code>/status</code>  — PC &amp; bot status\n"
+        "<code>/system</code>  — full system info\n"
+        "<code>/processes</code> — top processes (read-only)\n"
+        "<code>/drives</code>  — drive usage\n"
+        "<code>/wifi</code>    — Wi-Fi details\n\n"
+        "🖥️ <b>Desktop</b>\n"
+        "<code>/screenshot</code> — capture desktop\n"
+        "<code>/screenshot_interval &lt;s|stop&gt;</code> — repeat capture\n\n"
+        "📂 <b>Files</b>\n"
+        "<code>/pwd</code> · <code>/ls [folder]</code> · <code>/cd &lt;folder|..&gt;</code> · <code>/get &lt;file&gt;</code>\n\n"
+        "🧰 <b>Applications</b>\n"
+        "<code>/run notepad</code> · <code>/run calc</code>\n\n"
+        "⚡ <b>Power</b>\n"
+        "<code>/shutdown</code> + <code>/confirm_shutdown</code>\n"
+        "<code>/hibernate</code> + <code>/confirm_hibernate</code>\n"
+        "<code>/cancel_power</code>\n\n"
+        "🔊 <b>Hardware</b>\n"
+        "<code>/volume up|down|mute|unmute|set &lt;0-100&gt;</code>\n"
+        "<code>/brightness &lt;0-100&gt;</code>\n\n"
+        "📝 <b>Logs &amp; startup</b>\n"
+        "<code>/logs</code> · <code>/autostart [enable|disable]</code>"
     )
+    await update.message.reply_text(text, parse_mode="HTML")
 
 
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not security.is_authorized(update) or not security.is_private_chat(update):
         return
-    await update.message.reply_text(monitoring.get_status())
+    await update.message.reply_text(monitoring.get_status(), parse_mode="HTML")
 
 
 async def system(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not security.is_authorized(update) or not security.is_private_chat(update):
         return
-    await update.message.reply_text(monitoring.get_system_info())
+    await update.message.reply_text(monitoring.get_system_info(), parse_mode="HTML")
 
 
 async def screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -79,7 +112,7 @@ async def screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         data = monitoring.capture_screenshot()
     except Exception as e:  # noqa: BLE001
-        await update.message.reply_text(f"Screenshot failed: {e}")
+        await update.message.reply_text(f"⚠️ Screenshot failed: {_esc(str(e))}", parse_mode="HTML")
         return
     await update.message.reply_photo(photo=io.BytesIO(data))
 
@@ -88,7 +121,9 @@ async def pwd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not security.is_authorized(update) or not security.is_private_chat(update):
         return
     context.user_data["cwd"] = context.user_data.get("cwd", str(config.PC_ROOT))
-    await update.message.reply_text(context.user_data["cwd"])
+    await update.message.reply_text(
+        f"📂 <code>{_esc(context.user_data['cwd'])}</code>", parse_mode="HTML"
+    )
 
 
 async def ls(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -97,36 +132,42 @@ async def ls(update: Update, context: ContextTypes.DEFAULT_TYPE):
     cwd = context.user_data.get("cwd", str(config.PC_ROOT))
     target = context.args[0] if context.args else cwd
     try:
-        await update.message.reply_text(filesystem.list_dir(target))
+        listing = filesystem.list_dir(target)
     except filesystem.FilesystemError as e:
-        await update.message.reply_text(str(e))
+        await update.message.reply_text(f"⚠️ {_esc(str(e))}", parse_mode="HTML")
+        return
+    await update.message.reply_text(
+        f"📂 <b>{_esc(target)}</b>\n\n<code>{_esc(listing)}</code>", parse_mode="HTML"
+    )
 
 
 async def cd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not security.is_authorized(update) or not security.is_private_chat(update):
         return
     if not context.args:
-        await update.message.reply_text("Usage: /cd <folder|..>")
+        await update.message.reply_text("Usage: <code>/cd &lt;folder|..&gt;</code>", parse_mode="HTML")
         return
     cwd = context.user_data.get("cwd", str(config.PC_ROOT))
     try:
         context.user_data["cwd"] = filesystem.change_dir(cwd, context.args[0])
-        await update.message.reply_text(context.user_data["cwd"])
+        await update.message.reply_text(
+            f"📂 <code>{_esc(context.user_data['cwd'])}</code>", parse_mode="HTML"
+        )
     except filesystem.FilesystemError as e:
-        await update.message.reply_text(str(e))
+        await update.message.reply_text(f"⚠️ {_esc(str(e))}", parse_mode="HTML")
 
 
 async def get(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not security.is_authorized(update) or not security.is_private_chat(update):
         return
     if not context.args:
-        await update.message.reply_text("Usage: /get <filename>")
+        await update.message.reply_text("Usage: <code>/get &lt;filename&gt;</code>", parse_mode="HTML")
         return
     cwd = context.user_data.get("cwd", str(config.PC_ROOT))
     try:
         data = filesystem.read_file_bytes(str(Path(cwd) / context.args[0]))
     except filesystem.FilesystemError as e:
-        await update.message.reply_text(str(e))
+        await update.message.reply_text(f"⚠️ {_esc(str(e))}", parse_mode="HTML")
         return
     await update.message.reply_document(document=io.BytesIO(data), filename=context.args[0])
 
@@ -135,7 +176,7 @@ async def run(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not security.is_authorized(update) or not security.is_private_chat(update):
         return
     if not context.args:
-        await update.message.reply_text("Usage: /run notepad|calc")
+        await update.message.reply_text("Usage: <code>/run notepad|calc</code>", parse_mode="HTML")
         return
     await update.message.reply_text(applications.launch(context.args[0]))
 
@@ -175,21 +216,21 @@ async def processes(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _deny_if_disabled(update, config.ENABLE_PROCESS_MONITOR, "Process monitor"):
         return
     text = await asyncio.to_thread(monitoring.get_top_processes, config.PROCESS_LIST_LIMIT)
-    await update.message.reply_text(text, parse_mode="Markdown")
+    await update.message.reply_text(text, parse_mode="HTML")
 
 
 async def drives(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _deny_if_disabled(update, config.ENABLE_DRIVE_INFO, "Drive info"):
         return
     text = await asyncio.to_thread(monitoring.get_drive_info)
-    await update.message.reply_text(text, parse_mode="Markdown")
+    await update.message.reply_text(text, parse_mode="HTML")
 
 
 async def wifi(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _deny_if_disabled(update, config.ENABLE_WIFI_INFO, "Wi-Fi info"):
         return
     text = await asyncio.to_thread(monitoring.get_wifi_info)
-    await update.message.reply_text(text, parse_mode="Markdown")
+    await update.message.reply_text(text, parse_mode="HTML")
 
 
 async def volume(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -197,13 +238,16 @@ async def volume(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     args = context.args or []
     if not args:
-        await update.message.reply_text("Usage: /volume up|down|mute|unmute|set <0-100>")
+        await update.message.reply_text(
+            "Usage: <code>/volume up|down|mute|unmute|set &lt;0-100&gt;</code>",
+            parse_mode="HTML",
+        )
         return
     action = args[0].lower()
     value = None
     if action == "set":
         if len(args) < 2 or not args[1].isdigit():
-            await update.message.reply_text("Usage: /volume set <0-100>")
+            await update.message.reply_text("Usage: <code>/volume set &lt;0-100&gt;</code>", parse_mode="HTML")
             return
         value = int(args[1])
     await update.message.reply_text(audio.handle_volume(action, value))
@@ -214,7 +258,7 @@ async def brightness(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     args = context.args or []
     if not args or not args[0].isdigit():
-        await update.message.reply_text("Usage: /brightness <0-100>")
+        await update.message.reply_text("Usage: <code>/brightness &lt;0-100&gt;</code>", parse_mode="HTML")
         return
     await update.message.reply_text(display.handle_brightness(int(args[0])))
 
@@ -222,7 +266,7 @@ async def brightness(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def logs(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _deny_if_disabled(update, config.ENABLE_ACTIVITY_LOG, "Activity log"):
         return
-    await update.message.reply_text(activity_log.tail(50), parse_mode="Markdown")
+    await update.message.reply_text(activity_log.tail(50), parse_mode="HTML")
 
 
 async def autostart_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -239,7 +283,7 @@ async def autostart_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif action == "disable":
         await update.message.reply_text(autostart.disable())
     else:
-        await update.message.reply_text("Usage: /autostart [enable|disable]")
+        await update.message.reply_text("Usage: <code>/autostart [enable|disable]</code>", parse_mode="HTML")
 
 
 _screenshot_jobs: dict[int, object] = {}
@@ -259,8 +303,9 @@ async def screenshot_interval(update: Update, context: ContextTypes.DEFAULT_TYPE
     args = context.args or []
     if not args:
         await update.message.reply_text(
-            f"Usage: /screenshot_interval <seconds|stop>\n"
-            f"Current default: {config.SCREENSHOT_INTERVAL_SECONDS}s"
+            f"Usage: <code>/screenshot_interval &lt;seconds|stop&gt;</code>\n"
+            f"Current default: <code>{config.SCREENSHOT_INTERVAL_SECONDS}s</code>",
+            parse_mode="HTML",
         )
         return
     chat_id = update.effective_chat.id
@@ -268,7 +313,7 @@ async def screenshot_interval(update: Update, context: ContextTypes.DEFAULT_TYPE
         job = _screenshot_jobs.pop(chat_id, None)
         if job:
             job.schedule_removal()
-            await update.message.reply_text("Scheduled screenshots stopped.")
+            await update.message.reply_text("🛑 Scheduled screenshots stopped.")
         else:
             await update.message.reply_text("No scheduled screenshots running.")
         return
@@ -283,8 +328,67 @@ async def screenshot_interval(update: Update, context: ContextTypes.DEFAULT_TYPE
     job = context.job_queue.run_repeating(_job, interval=seconds, first=seconds, name=f"shot_{chat_id}")
     _screenshot_jobs[chat_id] = job
     await update.message.reply_text(
-        f"Scheduled screenshots every {seconds}s. Use /screenshot_interval stop to cancel."
+        f"📸 Scheduled screenshots every <code>{seconds}s</code>. "
+        f"Use <code>/screenshot_interval stop</code> to cancel.",
+        parse_mode="HTML",
     )
+
+
+# ------------------------------------------------------------------ menu callback
+async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    if not security.is_authorized(update) or not security.is_private_chat(update):
+        await q.answer()
+        return
+    await q.answer()
+    data = q.data or ""
+    if data == "menu_status":
+        await q.message.reply_text(monitoring.get_status(), parse_mode="HTML")
+    elif data == "menu_system":
+        await q.message.reply_text(monitoring.get_system_info(), parse_mode="HTML")
+    elif data == "menu_processes":
+        if not config.ENABLE_PROCESS_MONITOR:
+            await q.message.reply_text("Process monitor is disabled in configuration.")
+            return
+        text = await asyncio.to_thread(monitoring.get_top_processes, config.PROCESS_LIST_LIMIT)
+        await q.message.reply_text(text, parse_mode="HTML")
+    elif data == "menu_drives":
+        if not config.ENABLE_DRIVE_INFO:
+            await q.message.reply_text("Drive info is disabled in configuration.")
+            return
+        text = await asyncio.to_thread(monitoring.get_drive_info)
+        await q.message.reply_text(text, parse_mode="HTML")
+    elif data == "menu_wifi":
+        if not config.ENABLE_WIFI_INFO:
+            await q.message.reply_text("Wi-Fi info is disabled in configuration.")
+            return
+        text = await asyncio.to_thread(monitoring.get_wifi_info)
+        await q.message.reply_text(text, parse_mode="HTML")
+    elif data == "menu_screenshot":
+        if not config.ENABLE_SCREENSHOTS:
+            await q.message.reply_text("Screenshots are disabled in configuration.")
+            return
+        try:
+            data_bytes = monitoring.capture_screenshot()
+        except Exception as e:
+            await q.message.reply_text(f"⚠️ Screenshot failed: {_esc(str(e))}", parse_mode="HTML")
+            return
+        await q.message.reply_photo(photo=io.BytesIO(data_bytes))
+    elif data == "menu_files":
+        cwd = context.user_data.get("cwd", str(config.PC_ROOT))
+        try:
+            listing = filesystem.list_dir(cwd)
+        except filesystem.FilesystemError as e:
+            await q.message.reply_text(f"⚠️ {_esc(str(e))}", parse_mode="HTML")
+            return
+        await q.message.reply_text(
+            f"📂 <b>{_esc(cwd)}</b>\n\n<code>{_esc(listing)}</code>", parse_mode="HTML"
+        )
+    elif data == "menu_logs":
+        if not config.ENABLE_ACTIVITY_LOG:
+            await q.message.reply_text("Activity logging is disabled in configuration.")
+            return
+        await q.message.reply_text(activity_log.tail(50), parse_mode="HTML")
 
 
 # ------------------------------------------------------------------ main
@@ -320,6 +424,9 @@ def main():
     app.add_handler(CommandHandler("logs", logs))
     app.add_handler(CommandHandler("autostart", autostart_cmd))
     app.add_handler(CommandHandler("screenshot_interval", screenshot_interval))
+
+    # inline keyboard
+    app.add_handler(CallbackQueryHandler(menu_callback))
 
     print("TRINETRA running…")
     app.run_polling()
