@@ -28,12 +28,22 @@ def record(user_id: int, command: str) -> None:
 
 def tail(limit: int = 50) -> str:
     if not config.ENABLE_ACTIVITY_LOG:
-        return "Activity logging is disabled."
+        return "📝 Activity logging is disabled."
     try:
         path = _safe_log_path()
         if not path.exists():
-            return "No activity yet."
+            return "📝 No activity yet."
         lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
-        return "```\n" + "\n".join(lines) + "\n```"
+        if not lines:
+            return "📝 No activity yet."
+        rows = []
+        for ln in lines:
+            parts = ln.split("\t", 2)
+            if len(parts) == 3:
+                ts, uid, cmd = parts
+                rows.append(f"<code>{ts[:19]}</code>  <code>{cmd}</code>")
+            else:
+                rows.append(f"<code>{ln}</code>")
+        return "📝 <b>Activity Log</b> (last {} entries)\n\n".format(len(rows)) + "\n".join(rows)
     except (OSError, ValueError) as e:
-        return f"Log read error: {e}"
+        return f"📝 Log read error: {e}"
