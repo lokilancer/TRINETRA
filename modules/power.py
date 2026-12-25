@@ -1,18 +1,33 @@
-"""Confirmed Windows power actions."""
+"""Power actions with request/confirm workflow."""
+from __future__ import annotations
 import platform
 import subprocess
 
+_pending: dict[int, str] = {}
 
-def perform_power_action(action: str) -> None:
+
+def request_action(user_id: int, action: str) -> str:
+    if action not in ("shutdown", "hibernate"):
+        return "Unknown power action."
+    _pending[user_id] = action
+    return f"Confirm {action} with /confirm_{action} (or /cancel_power)."
+
+
+def confirm_action(user_id: int, action: str) -> str:
+    if _pending.get(user_id) != action:
+        return f"No pending {action} request."
+    _pending.pop(user_id, None)
     if platform.system() != "Windows":
-        raise RuntimeError("Power management is supported only on Windows.")
+        return "Power actions are Windows-only."
+    cmd = ["shutdown", "/s", "/t", "0"] if action == "shutdown" else ["shutdown", "/h"]
+    try:
+        subprocess.run(cmd, shell=False, check=False, timeout=10)
+        return f"{action.capitalize()} initiated."
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"{action.capitalize()} failed: {e}"
 
-    if action == "shutdown":
-        command = ["shutdown.exe", "/s", "/t", "0"]
-    elif action == "hibernate":
-        command = ["shutdown.exe", "/h"]
-    else:
-        raise ValueError("Unsupported power action.")
 
-    # No shell and no user-controlled command arguments.
-    subprocess.run(command, check=True, shell=False, capture_output=True, text=True)
+def cancel(user_id: int) -> str:
+    if _pending.pop(user_id, None):
+        return "Pending power action cancelled."
+    return "No pending power action."
