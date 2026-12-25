@@ -38,6 +38,25 @@ async def _deny_if_disabled(update: Update, feature_on: bool, feature_name: str)
     return True
 
 
+def _status_emoji(pct: float) -> str:
+    if pct < 50:
+        return "🟢"
+    if pct < 80:
+        return "🟡"
+    return "🔴"
+
+
+def _status_block() -> str:
+    cpu = monitoring.psutil.cpu_percent(interval=0.2)
+    ram = monitoring.psutil.virtual_memory().percent
+    return (
+        "🟢 <b>TRINETRA online</b>\n"
+        f"🖥️ Host: <code>{monitoring.platform.node()}</code>\n"
+        f"{_status_emoji(cpu)} CPU:  <code>{cpu:.1f}%</code>\n"
+        f"{_status_emoji(ram)} RAM:  <code>{ram:.1f}%</code>"
+    )
+
+
 def _main_menu() -> InlineKeyboardMarkup:
     kb = [
         [InlineKeyboardButton("📊 Status", callback_data="menu_status"),
@@ -52,12 +71,26 @@ def _main_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(kb)
 
 
+def _back_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="menu_back")]])
+
+
 # ------------------------------------------------------------------ existing commands
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not security.is_authorized(update) or not security.is_private_chat(update):
         return
     await update.message.reply_text(
         "🟢 <b>TRINETRA online</b>\nTap a button below or send /help.",
+        parse_mode="HTML",
+        reply_markup=_main_menu(),
+    )
+
+
+async def menu_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not security.is_authorized(update) or not security.is_private_chat(update):
+        return
+    await update.message.reply_text(
+        "📋 <b>Main Menu</b>\nTap a button below.",
         parse_mode="HTML",
         reply_markup=_main_menu(),
     )
@@ -89,7 +122,8 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "<code>/volume up|down|mute|unmute|set &lt;0-100&gt;</code>\n"
         "<code>/brightness &lt;0-100&gt;</code>\n\n"
         "📝 <b>Logs &amp; startup</b>\n"
-        "<code>/logs</code> · <code>/autostart [enable|disable]</code>"
+        "<code>/logs</code> · <code>/autostart [enable|disable]</code>\n\n"
+        "📋 <code>/menu</code> — show the button menu"
     )
     await update.message.reply_text(text, parse_mode="HTML")
 
@@ -97,7 +131,7 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not security.is_authorized(update) or not security.is_private_chat(update):
         return
-    await update.message.reply_text(monitoring.get_status(), parse_mode="HTML")
+    await update.message.reply_text(_status_block(), parse_mode="HTML")
 
 
 async def system(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -216,21 +250,21 @@ async def processes(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _deny_if_disabled(update, config.ENABLE_PROCESS_MONITOR, "Process monitor"):
         return
     text = await asyncio.to_thread(monitoring.get_top_processes, config.PROCESS_LIST_LIMIT)
-    await update.message.reply_text(text, parse_mode="HTML")
+    await update.message.reply_text(text, parse_mode="HTML", reply_markup=_back_menu())
 
 
 async def drives(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _deny_if_disabled(update, config.ENABLE_DRIVE_INFO, "Drive info"):
         return
     text = await asyncio.to_thread(monitoring.get_drive_info)
-    await update.message.reply_text(text, parse_mode="HTML")
+    await update.message.reply_text(text, parse_mode="HTML", reply_markup=_back_menu())
 
 
 async def wifi(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _deny_if_disabled(update, config.ENABLE_WIFI_INFO, "Wi-Fi info"):
         return
     text = await asyncio.to_thread(monitoring.get_wifi_info)
-    await update.message.reply_text(text, parse_mode="HTML")
+    await update.message.reply_text(text, parse_mode="HTML", reply_markup=_back_menu())
 
 
 async def volume(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -266,7 +300,7 @@ async def brightness(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def logs(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _deny_if_disabled(update, config.ENABLE_ACTIVITY_LOG, "Activity log"):
         return
-    await update.message.reply_text(activity_log.tail(50), parse_mode="HTML")
+    await update.message.reply_text(activity_log.tail(50), parse_mode="HTML", reply_markup=_back_menu())
 
 
 async def autostart_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -338,32 +372,43 @@ async def screenshot_interval(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     if not security.is_authorized(update) or not security.is_private_chat(update):
-        await q.answer()
         return
-    await q.answer()
+    try:
+        await q.answer()
+    except Exception:
+        pass  # callback query expired — harmless, continue handling
     data = q.data or ""
+
+    if data == "menu_back":
+        await q.message.reply_text(
+            "📋 <b>Main Menu</b>\nTap a button below.",
+            parse_mode="HTML",
+            reply_markup=_main_menu(),
+        )
+        return
+
     if data == "menu_status":
-        await q.message.reply_text(monitoring.get_status(), parse_mode="HTML")
+        await q.message.reply_text(_status_block(), parse_mode="HTML", reply_markup=_back_menu())
     elif data == "menu_system":
-        await q.message.reply_text(monitoring.get_system_info(), parse_mode="HTML")
+        await q.message.reply_text(monitoring.get_system_info(), parse_mode="HTML", reply_markup=_back_menu())
     elif data == "menu_processes":
         if not config.ENABLE_PROCESS_MONITOR:
             await q.message.reply_text("Process monitor is disabled in configuration.")
             return
         text = await asyncio.to_thread(monitoring.get_top_processes, config.PROCESS_LIST_LIMIT)
-        await q.message.reply_text(text, parse_mode="HTML")
+        await q.message.reply_text(text, parse_mode="HTML", reply_markup=_back_menu())
     elif data == "menu_drives":
         if not config.ENABLE_DRIVE_INFO:
             await q.message.reply_text("Drive info is disabled in configuration.")
             return
         text = await asyncio.to_thread(monitoring.get_drive_info)
-        await q.message.reply_text(text, parse_mode="HTML")
+        await q.message.reply_text(text, parse_mode="HTML", reply_markup=_back_menu())
     elif data == "menu_wifi":
         if not config.ENABLE_WIFI_INFO:
             await q.message.reply_text("Wi-Fi info is disabled in configuration.")
             return
         text = await asyncio.to_thread(monitoring.get_wifi_info)
-        await q.message.reply_text(text, parse_mode="HTML")
+        await q.message.reply_text(text, parse_mode="HTML", reply_markup=_back_menu())
     elif data == "menu_screenshot":
         if not config.ENABLE_SCREENSHOTS:
             await q.message.reply_text("Screenshots are disabled in configuration.")
@@ -373,22 +418,24 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             await q.message.reply_text(f"⚠️ Screenshot failed: {_esc(str(e))}", parse_mode="HTML")
             return
-        await q.message.reply_photo(photo=io.BytesIO(data_bytes))
+        await q.message.reply_photo(photo=io.BytesIO(data_bytes), reply_markup=_back_menu())
     elif data == "menu_files":
         cwd = context.user_data.get("cwd", str(config.PC_ROOT))
         try:
             listing = filesystem.list_dir(cwd)
         except filesystem.FilesystemError as e:
-            await q.message.reply_text(f"⚠️ {_esc(str(e))}", parse_mode="HTML")
+            await q.message.reply_text(f"⚠️ {_esc(str(e))}", parse_mode="HTML", reply_markup=_back_menu())
             return
         await q.message.reply_text(
-            f"📂 <b>{_esc(cwd)}</b>\n\n<code>{_esc(listing)}</code>", parse_mode="HTML"
+            f"📂 <b>{_esc(cwd)}</b>\n\n<code>{_esc(listing)}</code>",
+            parse_mode="HTML",
+            reply_markup=_back_menu(),
         )
     elif data == "menu_logs":
         if not config.ENABLE_ACTIVITY_LOG:
             await q.message.reply_text("Activity logging is disabled in configuration.")
             return
-        await q.message.reply_text(activity_log.tail(50), parse_mode="HTML")
+        await q.message.reply_text(activity_log.tail(50), parse_mode="HTML", reply_markup=_back_menu())
 
 
 # ------------------------------------------------------------------ main
@@ -400,6 +447,7 @@ def main():
     app = Application.builder().token(config.BOT_TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("menu", menu_cmd))
     app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("system", system))
