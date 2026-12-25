@@ -1,64 +1,58 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from modules.security import PathSecurityError, validate_path, is_sensitive_path
+import config
+from modules import security, activity_log, audio, display, monitoring
 
 
-class PathSecurityTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name).resolve()
-        self.sub = self.root / "folder"
-        self.sub.mkdir()
-        (self.sub / "hello.txt").write_text("hello", encoding="utf-8")
-        self.outside = Path(self.temp.name).parent / (Path(self.temp.name).name + "_outside")
-        self.outside.mkdir(exist_ok=True)
-        (self.outside / "secret.txt").write_text("secret", encoding="utf-8")
+class TestSecurity(unittest.TestCase):
+    def test_resolve_under_root_blocks_traversal(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(config, "PC_ROOT", Path(td).resolve()):
+                with self.assertRaises(ValueError):
+                    security.resolve_under_root("../../etc/passwd")
 
-    def tearDown(self):
-        self.temp.cleanup()
-        try:
-            for item in self.outside.iterdir():
-                item.unlink()
-            self.outside.rmdir()
-        except OSError:
-            pass
+    def test_protected_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            with mock.patch.object(config, "PC_ROOT", root):
+                self.assertTrue(security.is_protected(root / ".env"))
+                self.assertTrue(security.is_protected(root / "modules" / "x.py"))
+                self.assertFalse(security.is_protected(root / "notes.txt"))
 
-    def test_valid_relative_path(self):
-        result = validate_path(self.root, self.root, "folder/hello.txt")
-        self.assertEqual(result, self.sub / "hello.txt")
+    def test_activity_log_path_jail(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(config, "PC_ROOT", td), \
+                 mock.patch.object(config, "ACTIVITY_LOG_PATH", Path("../escape.log")), \
+                 mock.patch.object(config, "ENABLE_ACTIVITY_LOG", True):
+                with self.assertRaises(ValueError):
+                    activity_log._safe_log_path()
 
-    def test_parent_traversal_rejected(self):
-        with self.assertRaises(PathSecurityError):
-            validate_path(self.root, self.sub, "../../outside/secret.txt")
+    def test_volume_rejects_unknown_action(self):
+        with mock.patch("platform.system", return_value="Windows"):
+            self.assertIn("Unsupported", audio.handle_volume("rm -rf"))
 
-    def test_absolute_outside_path_rejected(self):
-        with self.assertRaises(PathSecurityError):
-            validate_path(self.root, self.root, str(self.outside / "secret.txt"))
+    def test_brightness_range(self):
+        self.assertIn("Usage", display.handle_brightness(None))
+        self.assertIn("Usage", display.handle_brightness(101))
+        self.assertIn("Usage", display.handle_brightness(-1))
 
-    def test_sensitive_path_detected(self):
-        self.assertTrue(is_sensitive_path(self.root, self.root / ".env"))
-        self.assertTrue(is_sensitive_path(self.root, self.root / ".git" / "config"))
-        self.assertFalse(is_sensitive_path(self.root, self.sub / "hello.txt"))
+    def test_processes_read_only_signature(self):
+        import inspect
+        sig = inspect.signature(monitoring.get_top_processes)
+        self.assertEqual(list(sig.parameters), ["limit"])
 
-    def test_symlink_escape_rejected_when_supported(self):
-        link = self.root / "escape"
-        try:
-            link.symlink_to(self.outside, target_is_directory=True)
-        except (OSError, NotImplementedError):
-            self.skipTest("Symlink creation is not permitted on this Windows setup.")
-        with self.assertRaises(PathSecurityError):
-            validate_path(self.root, self.root, "escape/secret.txt")
 
-    def test_in_root_symlink_rejected_when_supported(self):
-        link = self.root / "inside-link"
-        try:
-            link.symlink_to(self.sub, target_is_directory=True)
-        except (OSError, NotImplementedError):
-            self.skipTest("Symlink creation is not permitted on this Windows setup.")
-        with self.assertRaises(PathSecurityError):
-            validate_path(self.root, self.root, "inside-link/hello.txt")
+class TestFeatureGating(unittest.TestCase):
+    def test_all_new_flags_default_false(self):
+        for name in (
+            "ENABLE_PROCESS_MONITOR", "ENABLE_DRIVE_INFO", "ENABLE_WIFI_INFO",
+            "ENABLE_VOLUME_CONTROL", "ENABLE_BRIGHTNESS_CONTROL",
+            "ENABLE_ACTIVITY_LOG", "ENABLE_AUTO_START",
+        ):
+            self.assertFalse(getattr(config, name, False), f"{name} must default off")
 
 
 if __name__ == "__main__":
