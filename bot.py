@@ -300,4 +300,29 @@ def main():
     app.add_handler(CommandHandler("system", system))
     app.add_handler(CommandHandler("screenshot", screenshot))
     app.add_handler(CommandHandler("pwd", pwd))
-    app.add_handler(CommandHandler("ls",
+    app.add_handler(CommandHandler("ls", ls))
+    app.add_handler(CommandHandler("cd", cd))
+    app.add_handler(CommandHandler("get", get))
+    app.add_handler(CommandHandler("run", run))
+    app.add_handler(CommandHandler("shutdown", shutdown))
+    app.add_handler(CommandHandler("confirm_shutdown", confirm_shutdown))
+    app.add_handler(CommandHandler("hibernate", hibernate))
+    app.add_handler(CommandHandler("confirm_hibernate", confirm_hibernate))
+    app.add_handler(CommandHandler("cancel_power", cancel_power))
+
+    # new
+    app.add_handler(CommandHandler("processes", processes))
+    app.add_handler(CommandHandler("drives", drives))
+    app.add_handler(CommandHandler("wifi", wifi))
+    app.add_handler(CommandHandler("volume", volume))
+    app.add_handler(CommandHandler("brightness", brightness))
+    app.add_handler(CommandHandler("logs", logs))
+    app.add_handler(CommandHandler("autostart", autostart_cmd))
+    app.add_handler(CommandHandler("screenshot_interval", screenshot_interval))
+
+    print("TRINETRA running…")
+    app.run_polling()
+
+
+if __name__ == "__main__":
+    main()
