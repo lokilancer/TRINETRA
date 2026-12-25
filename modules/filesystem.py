@@ -1,51 +1,55 @@
-"""Restricted file browsing and download helpers."""
+"""Restricted filesystem browsing and downloads."""
+from __future__ import annotations
 from pathlib import Path
-from .security import validate_path, is_sensitive_path, safe_child_paths, PathSecurityError
+import config
+from modules.security import resolve_under_root, is_protected
 
 
-def current_directory(root: Path, stored_relative: str) -> Path:
-    base = root
-    if stored_relative:
-        base = validate_path(root, root, stored_relative)
-    if not base.exists() or not base.is_dir():
-        return root
-    return base
+class FilesystemError(Exception):
+    pass
 
 
-def list_directory(root: Path, directory: Path) -> list[Path]:
-    checked = validate_path(root, root, str(directory))
-    if is_sensitive_path(root, checked):
-        raise PathSecurityError("Access to that folder is blocked.")
-    if not checked.is_dir():
-        raise NotADirectoryError("That location is not a folder.")
-    return safe_child_paths(root, checked)
+def _safe(path_str: str) -> Path:
+    try:
+        p = resolve_under_root(path_str)
+    except ValueError as e:
+        raise FilesystemError(str(e)) from e
+    if is_protected(p):
+        raise FilesystemError("Access to protected path denied.")
+    return p
 
 
-def change_directory(root: Path, current: Path, requested: str) -> Path:
-    if requested == "..":
-        if current == root:
-            return root
-        parent = validate_path(root, current, "..")
-        return parent if parent.is_dir() else root
-    target = validate_path(root, current, requested)
-    if not target.exists():
-        raise FileNotFoundError("Folder not found.")
-    if not target.is_dir():
-        raise NotADirectoryError("That location is not a folder.")
-    if is_sensitive_path(root, target):
-        raise PathSecurityError("Access to that folder is blocked.")
-    return target
+def list_dir(path_str: str = ".") -> str:
+    p = _safe(path_str)
+    if not p.exists() or not p.is_dir():
+        raise FilesystemError("Not a directory.")
+    entries = []
+    for item in sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+        if is_protected(item):
+            continue
+        kind = "DIR " if item.is_dir() else "FILE"
+        size = "" if item.is_dir() else f"  {item.stat().st_size // 1024} KB"
+        entries.append(f"{kind} {item.name}{size}")
+    return "\n".join(entries) if entries else "(empty)"
 
 
-def file_for_download(root: Path, current: Path, requested: str, max_bytes: int) -> Path:
-    target = validate_path(root, current, requested)
-    if is_sensitive_path(root, target):
-        raise PathSecurityError("That file is protected.")
-    if not target.exists():
-        raise FileNotFoundError("File not found.")
-    if not target.is_file():
-        raise IsADirectoryError("That path is a folder, not a file.")
-    size = target.stat().st_size
-    if size > max_bytes:
-        raise ValueError(f"File is too large. Maximum download size is {max_bytes // (1024 * 1024)} MB.")
-    return target
+def change_dir(current: str, target: str) -> str:
+    base = _safe(current)
+    if target == "..":
+        if base == config.PC_ROOT.resolve():
+            return str(config.PC_ROOT)
+        return str(base.parent)
+    new = _safe(str((base / target).resolve()))
+    if not new.is_dir():
+        raise FilesystemError("Not a directory.")
+    return str(new)
+
+
+def read_file_bytes(path_str: str) -> bytes:
+    p = _safe(path_str)
+    if not p.exists() or not p.is_file():
+        raise FilesystemError("Not a file.")
+    size_mb = p.stat().st_size / (1024 * 1024)
+    if size_mb > config.MAX_DOWNLOAD_MB:
+        raise FilesystemError(f"File exceeds {config.MAX_DOWNLOAD_MB} MB limit.")
+    return p.read_bytes()
