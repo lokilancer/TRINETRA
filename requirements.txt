@@ -1,5 +1,4 @@
-python-telegram-bot>=21.0
-psutil>=6.0
+python-telegram-bot[job-queue]>=21.0psutil>=6.0
 python-dotenv>=1.0
 
 # Hardware control (Windows-only)
