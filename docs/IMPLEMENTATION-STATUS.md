@@ -2,23 +2,23 @@
 
 | Area | Status | Notes |
 |---|---|---|
-| Git branch | Done | Isolated feature branch; main is unchanged |
+| Git branch | Done | Isolated feature branch; main remains unchanged |
 | API health | Done | FastAPI health endpoint |
-| Agent authentication | Prototype | Shared bootstrap token; local use only |
-| Agent heartbeat | Prototype | In-memory status, no persistence |
-| Command queue | Not started | Agent endpoint intentionally returns no work |
-| Supabase schema | Draft | Review and generate a CLI migration before applying |
-| Storage policies | Draft | Requires private bucket and RLS tests |
-| Web dashboard | Preview | Static UI, no sign-in/API integration |
+| Browser authentication | Implemented, configuration pending | Supabase Auth email/password; access token validated by Auth API |
+| One-time device pairing | Implemented, database setup pending | Five-minute code, hashed server-side, atomic one-use RPC |
+| Device credentials | Implemented, database setup pending | Unique random token; only SHA-256 hash stored; Windows Credential Manager on agent |
+| Device presence | Implemented, database setup pending | Per-device heartbeat persisted in Supabase |
+| Device revocation | Follow-up required | Add owner-facing revoke UI/API before public launch |
+| Command queue | Not enabled | Agent intentionally receives no commands |
+| File transfer | Not started | Wait for private Storage policies and authorization tests |
 | Telegram integration | Not started | Existing bot preserved |
-| File transfer | Not started | Build after auth and storage policy tests |
-| Recording/power | Not started | Preserve visible controls and confirmations |
+| Screen recording/power | Not started | Visible controls and confirmations required |
 
-## Acceptance checks
-
-- [ ] API /health responds with status ok.
-- [ ] Agent heartbeat rejects missing or invalid bearer credentials.
-- [ ] Agent heartbeat accepts the configured token.
-- [ ] Agent does not execute commands.
-- [ ] Browser bundle contains no backend secrets.
-- [ ] Supabase RLS tests cover owner and non-owner access before deployment.
+## Verification still required before deployment
+- [ ] Configure a dedicated Supabase project and apply reviewed SQL.
+- [ ] Test owner/non-owner access and expired/reused pairing codes.
+- [ ] Configure API environment variables and HTTPS.
+- [ ] Configure frontend environment variables.
+- [ ] Run backend and frontend builds in the target environment.
+- [ ] Confirm Windows Credential Manager stores and retrieves the per-device token.
+- [ ] Add device revocation endpoint and UI before public use.
