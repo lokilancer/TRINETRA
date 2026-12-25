@@ -1,62 +1,35 @@
-
-"""Environment-backed configuration for TRINETRA."""
-from dataclasses import dataclass
-from pathlib import Path
 import os
-
+from pathlib import Path
 from dotenv import load_dotenv
 
-
-@dataclass(frozen=True)
-class Settings:
-    bot_token: str
-    authorized_user_id: int
-    pc_root: Path
-    max_download_mb: int = 20
-    enable_screenshots: bool = True
-    enable_shutdown: bool = False
-    enable_hibernate: bool = False
+load_dotenv()
 
 
-def _env_bool(name: str, default: bool) -> bool:
-    value = os.getenv(name)
-    if value is None:
-        return default
-    return value.strip().lower() in {"1", "true", "yes", "on"}
+def _bool(name: str, default: bool = False) -> bool:
+    return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
-def load_settings() -> Settings:
-    load_dotenv()
+# --- Core ---
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+AUTHORIZED_USER_ID = int(os.getenv("AUTHORIZED_USER_ID", "0") or "0")
+PC_ROOT = Path(os.getenv("PC_ROOT", r"C:\TRINETRA-DATA")).resolve()
+MAX_DOWNLOAD_MB = int(os.getenv("MAX_DOWNLOAD_MB", "50"))
 
-    token = os.getenv("BOT_TOKEN", "").strip()
-    user_id_raw = os.getenv("AUTHORIZED_USER_ID", "").strip()
-    root_raw = os.getenv("PC_ROOT", "").strip()
+# --- Existing toggles ---
+ENABLE_SCREENSHOTS = _bool("ENABLE_SCREENSHOTS")
+ENABLE_SHUTDOWN = _bool("ENABLE_SHUTDOWN")
+ENABLE_HIBERNATE = _bool("ENABLE_HIBERNATE")
 
-    if not token:
-        raise RuntimeError("BOT_TOKEN is missing. Copy .env.example to .env and configure it.")
-    if not user_id_raw.isdigit():
-        raise RuntimeError("AUTHORIZED_USER_ID must be a numeric Telegram user ID.")
-    if not root_raw:
-        raise RuntimeError("PC_ROOT is missing. Set it to the folder this bot may access.")
+# --- Extended features ---
+ENABLE_PROCESS_MONITOR = _bool("ENABLE_PROCESS_MONITOR")
+ENABLE_DRIVE_INFO = _bool("ENABLE_DRIVE_INFO")
+ENABLE_WIFI_INFO = _bool("ENABLE_WIFI_INFO")
+ENABLE_VOLUME_CONTROL = _bool("ENABLE_VOLUME_CONTROL")
+ENABLE_BRIGHTNESS_CONTROL = _bool("ENABLE_BRIGHTNESS_CONTROL")
+ENABLE_ACTIVITY_LOG = _bool("ENABLE_ACTIVITY_LOG")
+ENABLE_AUTO_START = _bool("ENABLE_AUTO_START")
 
-    try:
-        max_download_mb = int(os.getenv("MAX_DOWNLOAD_MB", "20"))
-    except ValueError as exc:
-        raise RuntimeError("MAX_DOWNLOAD_MB must be a whole number.") from exc
-
-    if not 1 <= max_download_mb <= 50:
-        raise RuntimeError("MAX_DOWNLOAD_MB must be between 1 and 50.")
-
-    root = Path(root_raw).expanduser().resolve()
-    if not root.exists() or not root.is_dir():
-        raise RuntimeError(f"PC_ROOT does not exist or is not a directory: {root}")
-
-    return Settings(
-        bot_token=token,
-        authorized_user_id=int(user_id_raw),
-        pc_root=root,
-        max_download_mb=max_download_mb,
-        enable_screenshots=_env_bool("ENABLE_SCREENSHOTS", True),
-        enable_shutdown=_env_bool("ENABLE_SHUTDOWN", False),
-        enable_hibernate=_env_bool("ENABLE_HIBERNATE", False),
-    )
+# --- New tunables ---
+PROCESS_LIST_LIMIT = int(os.getenv("PROCESS_LIST_LIMIT", "10"))
+ACTIVITY_LOG_PATH = Path(os.getenv("ACTIVITY_LOG_PATH", "activity.log"))
+SCREENSHOT_INTERVAL_SECONDS = int(os.getenv("SCREENSHOT_INTERVAL_SECONDS", "60"))
