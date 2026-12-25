@@ -2,25 +2,15 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .config import get_settings
-from .routers.agent import router as agent_router
+from .routers.agent import router as device_router
 
 settings = get_settings()
-app = FastAPI(
-    title="TRINETRA API",
-    version="0.1.0",
-    description="Cloud coordination API for the TRINETRA dashboard and Windows agent.",
-    docs_url="/docs" if settings.app_env != "production" else None,
-    redoc_url=None,
-)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Authorization", "Content-Type"],
-)
-app.include_router(agent_router)
-
+app = FastAPI(title="TRINETRA API", version="0.2.0",
+    description="Authenticated cloud coordination API for the TRINETRA dashboard and Windows agent.",
+    docs_url="/docs" if settings.app_env != "production" else None, redoc_url=None)
+app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=False,
+    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+app.include_router(device_router)
 
 @app.get("/health", tags=["health"])
 async def health() -> dict[str, str]:
