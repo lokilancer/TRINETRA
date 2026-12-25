@@ -5,11 +5,16 @@ import platform
 ALLOWED_ACTIONS = {"up", "down", "mute", "unmute", "set"}
 
 
-def _get_endpoint():
+def _get_volume_interface():
+    from pycaw.pycaw import AudioUtilities
+    devices = AudioUtilities.GetSpeakers()
+    # Newer pycaw: devices is an AudioDevice with .EndpointVolume directly
+    if hasattr(devices, "EndpointVolume"):
+        return devices.EndpointVolume
+    # Older pycaw: needs Activate()
     from ctypes import cast, POINTER
     from comtypes import CLSCTX_ALL
-    from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-    devices = AudioUtilities.GetSpeakers()
+    from pycaw.pycaw import IAudioEndpointVolume
     interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
     return cast(interface, POINTER(IAudioEndpointVolume))
 
@@ -20,7 +25,7 @@ def handle_volume(action: str, value: int | None = None) -> str:
     if action not in ALLOWED_ACTIONS:
         return f"Unsupported action: {action}"
     try:
-        endpoint = _get_endpoint()
+        endpoint = _get_volume_interface()
         if action == "mute":
             endpoint.SetMute(1, None); return "Muted."
         if action == "unmute":
