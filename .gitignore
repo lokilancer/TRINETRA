@@ -21,3 +21,12 @@ logs/
 *.bak
 *.tmp
 *.swp
+
+
+# Nested example environment files are safe templates to commit
+!**/.env.example
+
+# Frontend build output
+node_modules/
+web/dist/
+web/.vite/

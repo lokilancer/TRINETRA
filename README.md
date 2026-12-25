@@ -283,3 +283,17 @@ Built around controlled access, modular Python code and responsible PC managemen
   <strong>🤖 TRINETRA</strong><br>
   <em>One PC. One authorized operator. Controlled access.</em>
 </p>
+
+---
+
+## 🔱 TRINETRA 2.0 — Cloud Foundation
+
+A new development branch introduces the cloud-hosted dashboard and Windows-agent
+architecture while preserving the existing Telegram bot.
+
+See [TRINETRA 2.0 Preview](README-TRINETRA-2.0.md) and
+[Architecture Documentation](docs/TRINETRA-2.0-ARCHITECTURE.md).
+
+The current branch is a foundation preview only: the web dashboard is not yet
+authenticated, the agent reports presence only, and no remote commands are
+executed by this milestone.
