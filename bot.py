@@ -16,7 +16,7 @@ from modules import (
 
 
 # ------------------------------------------------------------------ helpers
-def _gate(update: Update, feature_on: bool, feature_name: str) -> bool:
+async def _gate(update: Update, feature_on: bool, feature_name: str) -> bool:
     """Auth + private chat + feature flag. Returns True if allowed."""
     if not security.is_authorized(update):
         return False
