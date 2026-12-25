@@ -29,7 +29,7 @@ async def _gate(update: Update, feature_on: bool, feature_name: str) -> bool:
 
 
 async def _deny_if_disabled(update: Update, feature_on: bool, feature_name: str) -> bool:
-    if not _gate(update, feature_on, feature_name):
+    if not await _gate(update, feature_on, feature_name):
         if update.effective_chat and update.effective_chat.type == "private" and security.is_authorized(update) and not feature_on:
             await update.message.reply_text(f"{feature_name} is disabled in configuration.")
         return False
