@@ -1,355 +1,303 @@
-"""TRINETRA - Telegram controller for a restricted Windows PC folder."""
+"""TRINETRA — Telegram remote PC controller."""
+from __future__ import annotations
 import io
-import logging
-import platform
-import subprocess
 from pathlib import Path
 
-from PIL import ImageGrab
 from telegram import Update
-from telegram.request import HTTPXRequest
-from telegram.constants import ChatType, ParseMode
 from telegram.ext import (
-    Application,
-    CommandHandler,
-    ContextTypes,
+    Application, CommandHandler, ContextTypes,
 )
 
-from config import load_settings
-from modules.applications import launch_application
-from modules.filesystem import (
-    current_directory,
-    list_directory,
-    change_directory,
-    file_for_download,
+import config
+from modules import (
+    monitoring, filesystem, applications, power,
+    security, audio, display, activity_log, autostart,
 )
-from modules.monitoring import system_summary
-from modules.power import perform_power_action
-from modules.security import PathSecurityError, validate_path
 
 
-logging.basicConfig(
-    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-    level=logging.INFO,
-)
-logger = logging.getLogger("trinetra")
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("httpcore").setLevel(logging.WARNING)
-
-SETTINGS = load_settings()
-
-
-def authorized(update: Update) -> bool:
-    user = update.effective_user
-    chat = update.effective_chat
-    return bool(
-        user
-        and chat
-        and user.id == SETTINGS.authorized_user_id
-        and chat.type == ChatType.PRIVATE
-    )
+# ------------------------------------------------------------------ helpers
+def _gate(update: Update, feature_on: bool, feature_name: str) -> bool:
+    """Auth + private chat + feature flag. Returns True if allowed."""
+    if not security.is_authorized(update):
+        return False
+    if not security.is_private_chat(update):
+        return False
+    if not feature_on:
+        return False
+    activity_log.record(update.effective_user.id, update.message.text or "")
+    return True
 
 
-def user_directory(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Path:
-    stored = context.user_data.get("current_dir", "")
-    try:
-        return current_directory(SETTINGS.pc_root, stored)
-    except (OSError, PathSecurityError):
-        context.user_data["current_dir"] = ""
-        return SETTINGS.pc_root
+async def _deny_if_disabled(update: Update, feature_on: bool, feature_name: str) -> bool:
+    if not await _gate(update, feature_on, feature_name):
+        if update.effective_chat and update.effective_chat.type == "private" and security.is_authorized(update) and not feature_on:
+            await update.message.reply_text(f"{feature_name} is disabled in configuration.")
+        return False
+    return True
 
 
-def remember_directory(context: ContextTypes.DEFAULT_TYPE, directory: Path) -> None:
-    checked = validate_path(SETTINGS.pc_root, SETTINGS.pc_root, str(directory))
-    context.user_data["current_dir"] = str(checked.relative_to(SETTINGS.pc_root))
-
-
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not authorized(update):
+# ------------------------------------------------------------------ existing commands
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not security.is_authorized(update) or not security.is_private_chat(update):
         return
-    context.user_data.setdefault("current_dir", "")
-    await update.message.reply_text(
-        "🕉️ **TRINETRA Remote PC Controller**\n\n"
-        "Your private PC controller is online.\n"
-        "Use /help to see available commands.",
-        parse_mode=ParseMode.MARKDOWN,
-    )
+    await update.message.reply_text("TRINETRA online. Use /help.")
 
 
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not authorized(update):
-        return
-    message = (
-        "TRINETRA commands\n\n"
-        "PC\n"
-        "/status - bot and PC status\n"
-        "/system - CPU, RAM, disk and battery\n"
-        "/screenshot - capture the desktop\n\n"
-        "Files\n"
-        "/pwd - current folder\n"
-        "/ls - list current folder\n"
-        "/ls folder name - list a folder\n"
-        "/cd folder name - enter a folder\n"
-        "/cd .. - go to parent folder\n"
-        "/get filename - download a file\n\n"
-        "Applications\n"
-        "/run notepad\n"
-        "/run calc\n\n"
-        "Power\n"
-        "/shutdown - request shutdown\n"
-        "/hibernate - request hibernation\n"
-        "/confirm_shutdown - confirm shutdown\n"
-        "/confirm_hibernate - confirm hibernation\n"
-        "/cancel_power - cancel pending action\n\n"
-        "File access is restricted to the configured PC_ROOT."
-    )
-    await update.message.reply_text(message)
-
-
-
-async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not authorized(update):
+async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not security.is_authorized(update) or not security.is_private_chat(update):
         return
     await update.message.reply_text(
-        f"🟢 TRINETRA is running\n"
-        f"Computer: {platform.node()}\n"
-        f"Operating system: {platform.system()}\n"
-        f"Restricted folder: `{SETTINGS.pc_root}`",
-        parse_mode=ParseMode.MARKDOWN,
+        "/status /system /screenshot\n"
+        "/pwd /ls [folder] /cd <folder|..> /get <file>\n"
+        "/run notepad|calc\n"
+        "/shutdown /confirm_shutdown /hibernate /confirm_hibernate /cancel_power\n"
+        "/processes /drives /wifi\n"
+        "/volume up|down|mute|unmute|set <0-100>\n"
+        "/brightness <0-100>\n"
+        "/logs\n"
+        "/autostart [enable|disable]\n"
+        "/screenshot_interval <seconds|stop>"
     )
 
 
-async def system(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not authorized(update):
+async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not security.is_authorized(update) or not security.is_private_chat(update):
+        return
+    await update.message.reply_text(monitoring.get_status())
+
+
+async def system(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not security.is_authorized(update) or not security.is_private_chat(update):
+        return
+    await update.message.reply_text(monitoring.get_system_info())
+
+
+async def screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_SCREENSHOTS, "Screenshots"):
         return
     try:
-        await update.message.reply_text(system_summary(), parse_mode=ParseMode.MARKDOWN)
-    except Exception:
-        logger.exception("System monitoring failed")
-        await update.message.reply_text("Could not collect system information.")
+        data = monitoring.capture_screenshot()
+    except Exception as e:  # noqa: BLE001
+        await update.message.reply_text(f"Screenshot failed: {e}")
+        return
+    await update.message.reply_photo(photo=io.BytesIO(data))
 
 
-async def screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not authorized(update):
+async def pwd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not security.is_authorized(update) or not security.is_private_chat(update):
         return
-    if not SETTINGS.enable_screenshots:
-        await update.message.reply_text("Screenshots are disabled in this installation.")
+    context.user_data["cwd"] = context.user_data.get("cwd", str(config.PC_ROOT))
+    await update.message.reply_text(context.user_data["cwd"])
+
+
+async def ls(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not security.is_authorized(update) or not security.is_private_chat(update):
         return
-    if platform.system() != "Windows":
-        await update.message.reply_text("Screenshots are supported only on Windows.")
-        return
+    cwd = context.user_data.get("cwd", str(config.PC_ROOT))
+    target = context.args[0] if context.args else cwd
     try:
-        image = ImageGrab.grab()
-        buffer = io.BytesIO()
-        image.save(buffer, format="PNG")
-        buffer.seek(0)
-        await update.message.reply_photo(photo=buffer, caption="TRINETRA desktop screenshot")
-    except Exception:
-        logger.exception("Screenshot failed")
-        await update.message.reply_text("Could not capture the desktop. Check the logged-in desktop session.")
+        await update.message.reply_text(filesystem.list_dir(target))
+    except filesystem.FilesystemError as e:
+        await update.message.reply_text(str(e))
 
 
-async def pwd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not authorized(update):
-        return
-    directory = user_directory(update, context)
-    await update.message.reply_text(f"Current folder: {directory}")
-
-
-
-async def ls(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not authorized(update):
-        return
-    current = user_directory(update, context)
-    requested = " ".join(context.args).strip()
-    try:
-        target = validate_path(SETTINGS.pc_root, current, requested) if requested else current
-        if not target.is_dir():
-            raise NotADirectoryError
-        entries = list_directory(SETTINGS.pc_root, target)
-        if not entries:
-            await update.message.reply_text("This folder is empty.")
-            return
-        lines = []
-        for entry in entries[:100]:
-            if entry.is_dir():
-                lines.append(f"📁 {entry.name}/")
-            else:
-                size = entry.stat().st_size
-                lines.append(f"📄 {entry.name} ({size:,} bytes)")
-        suffix = f"\n…and {len(entries) - 100} more entries." if len(entries) > 100 else ""
-        await update.message.reply_text("\n".join(lines) + suffix)
-    except (OSError, PermissionError, PathSecurityError, NotADirectoryError):
-        await update.message.reply_text("Cannot list that folder or access is not permitted.")
-
-
-async def cd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not authorized(update):
-        return
-    requested = " ".join(context.args).strip()
-    if not requested:
-        await update.message.reply_text("Usage: /cd folder name")
-        return
-    current = user_directory(update, context)
-    try:
-        target = change_directory(SETTINGS.pc_root, current, requested)
-        remember_directory(context, target)
-        await update.message.reply_text(f"📁 Now in `{target}`", parse_mode=ParseMode.MARKDOWN)
-    except FileNotFoundError:
-        await update.message.reply_text("Folder not found.")
-    except (OSError, PermissionError, NotADirectoryError, PathSecurityError):
-        await update.message.reply_text("Cannot enter that folder or access is not permitted.")
-
-
-async def get_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not authorized(update):
-        return
-    requested = " ".join(context.args).strip()
-    if not requested:
-        await update.message.reply_text("Usage: /get filename")
-        return
-
-    current = user_directory(update, context)
-    max_bytes = SETTINGS.max_download_mb * 1024 * 1024
-
-    try:
-        target = file_for_download(SETTINGS.pc_root, current, requested, max_bytes)
-        target = validate_path(SETTINGS.pc_root, current, str(target))
-
-        with target.open("rb") as file_handle:
-            file_data = file_handle.read(max_bytes + 1)
-
-        if len(file_data) > max_bytes:
-            raise ValueError(
-                f"File is too large. Maximum download size is {SETTINGS.max_download_mb} MB."
-            )
-
-        await update.message.reply_document(
-            document=io.BytesIO(file_data),
-            filename=target.name,
-            caption=f"Downloaded from the permitted folder: {target.name}",
-        )
-    except FileNotFoundError:
-        await update.message.reply_text("File not found.")
-    except IsADirectoryError:
-        await update.message.reply_text("That path is a folder. Use /ls to browse it.")
-    except ValueError as exc:
-        await update.message.reply_text(str(exc))
-    except (OSError, PermissionError, PathSecurityError):
-        await update.message.reply_text("Download failed or access is not permitted.")
-
-
-async def run_app(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not authorized(update):
+async def cd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not security.is_authorized(update) or not security.is_private_chat(update):
         return
     if not context.args:
-        await update.message.reply_text("Usage: /run notepad or /run calc")
+        await update.message.reply_text("Usage: /cd <folder|..>")
         return
-    result = launch_application(" ".join(context.args))
-    await update.message.reply_text(result)
-
-
-async def request_power(update: Update, context: ContextTypes.DEFAULT_TYPE, action: str) -> None:
-    if not authorized(update):
-        return
-    if action == "shutdown" and not SETTINGS.enable_shutdown:
-        await update.message.reply_text("Shutdown is disabled in this installation.")
-        return
-    if action == "hibernate" and not SETTINGS.enable_hibernate:
-        await update.message.reply_text("Hibernate is disabled in this installation.")
-        return
-    context.user_data["pending_power"] = action
-    await update.message.reply_text(
-        f"⚠️ This will {action} the Windows laptop, not stop only the bot.\n"
-        f"To proceed, send /confirm_{action}.\n"
-        "To cancel, send /cancel_power."
-    )
-
-
-async def shutdown(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await request_power(update, context, "shutdown")
-
-
-async def hibernate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await request_power(update, context, "hibernate")
-
-
-async def confirm_power(update: Update, context: ContextTypes.DEFAULT_TYPE, action: str) -> None:
-    if not authorized(update):
-        return
-    if context.user_data.get("pending_power") != action:
-        await update.message.reply_text(f"No pending {action} request. Use /{action} first.")
-        return
-    if action == "shutdown" and not SETTINGS.enable_shutdown:
-        context.user_data.pop("pending_power", None)
-        await update.message.reply_text("Shutdown is disabled.")
-        return
-    if action == "hibernate" and not SETTINGS.enable_hibernate:
-        context.user_data.pop("pending_power", None)
-        await update.message.reply_text("Hibernate is disabled.")
-        return
-    context.user_data.pop("pending_power", None)
+    cwd = context.user_data.get("cwd", str(config.PC_ROOT))
     try:
-        await update.message.reply_text(f"Confirmed. The laptop will now {action}.")
-        perform_power_action(action)
-    except (OSError, RuntimeError, subprocess.SubprocessError):
-        logger.exception("Power action failed")
-        await update.message.reply_text(f"Could not {action} the laptop. Check Windows power settings.")
+        context.user_data["cwd"] = filesystem.change_dir(cwd, context.args[0])
+        await update.message.reply_text(context.user_data["cwd"])
+    except filesystem.FilesystemError as e:
+        await update.message.reply_text(str(e))
 
 
-async def confirm_shutdown(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await confirm_power(update, context, "shutdown")
-
-
-async def confirm_hibernate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await confirm_power(update, context, "hibernate")
-
-
-async def cancel_power(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not authorized(update):
+async def get(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not security.is_authorized(update) or not security.is_private_chat(update):
         return
-    pending = context.user_data.pop("pending_power", None)
+    if not context.args:
+        await update.message.reply_text("Usage: /get <filename>")
+        return
+    cwd = context.user_data.get("cwd", str(config.PC_ROOT))
+    try:
+        data = filesystem.read_file_bytes(str(Path(cwd) / context.args[0]))
+    except filesystem.FilesystemError as e:
+        await update.message.reply_text(str(e))
+        return
+    await update.message.reply_document(document=io.BytesIO(data), filename=context.args[0])
+
+
+async def run(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not security.is_authorized(update) or not security.is_private_chat(update):
+        return
+    if not context.args:
+        await update.message.reply_text("Usage: /run notepad|calc")
+        return
+    await update.message.reply_text(applications.launch(context.args[0]))
+
+
+async def shutdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_SHUTDOWN, "Shutdown"):
+        return
+    await update.message.reply_text(power.request_action(update.effective_user.id, "shutdown"))
+
+
+async def confirm_shutdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_SHUTDOWN, "Shutdown"):
+        return
+    await update.message.reply_text(power.confirm_action(update.effective_user.id, "shutdown"))
+
+
+async def hibernate(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_HIBERNATE, "Hibernate"):
+        return
+    await update.message.reply_text(power.request_action(update.effective_user.id, "hibernate"))
+
+
+async def confirm_hibernate(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_HIBERNATE, "Hibernate"):
+        return
+    await update.message.reply_text(power.confirm_action(update.effective_user.id, "hibernate"))
+
+
+async def cancel_power(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not security.is_authorized(update) or not security.is_private_chat(update):
+        return
+    await update.message.reply_text(power.cancel(update.effective_user.id))
+
+
+# ------------------------------------------------------------------ new commands
+async def processes(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_PROCESS_MONITOR, "Process monitor"):
+        return
     await update.message.reply_text(
-        f"Cancelled pending {pending} request." if pending else "There is no pending power request."
+        monitoring.get_top_processes(config.PROCESS_LIST_LIMIT),
+        parse_mode="Markdown",
     )
 
 
-async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
-    # Avoid logging exception text/tracebacks that could contain request URLs
-    # or other sensitive values.
-    logger.error("Unhandled bot error (%s)", type(context.error).__name__)
-    # Do not echo exception details, local paths, or secrets to Telegram.
+async def drives(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_DRIVE_INFO, "Drive info"):
+        return
+    await update.message.reply_text(monitoring.get_drive_info(), parse_mode="Markdown")
 
 
-def main() -> None:
-    request = HTTPXRequest(connect_timeout=30, read_timeout=30, write_timeout=30, pool_timeout=30, connection_pool_size=8)
-    updates_request = HTTPXRequest(connect_timeout=30, read_timeout=40, write_timeout=30, pool_timeout=30, connection_pool_size=8)
-    application = (Application.builder().token(SETTINGS.bot_token).request(request).get_updates_request(updates_request).build())
-
-    handlers = [
-        CommandHandler("start", start),
-        CommandHandler("help", help_command),
-        CommandHandler("status", status),
-        CommandHandler("system", system),
-        CommandHandler("screenshot", screenshot),
-        CommandHandler("pwd", pwd),
-        CommandHandler("ls", ls),
-        CommandHandler("cd", cd),
-        CommandHandler("get", get_file),
-        CommandHandler("run", run_app),
-        CommandHandler("shutdown", shutdown),
-        CommandHandler("hibernate", hibernate),
-        CommandHandler("confirm_shutdown", confirm_shutdown),
-        CommandHandler("confirm_hibernate", confirm_hibernate),
-        CommandHandler("cancel_power", cancel_power),
-    ]
-    for handler in handlers:
-        application.add_handler(handler)
-
-    application.add_error_handler(error_handler)
-    logger.info("TRINETRA starting. Restricted root: %s", SETTINGS.pc_root)
-    application.run_polling(allowed_updates=Update.ALL_TYPES)
+async def wifi(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_WIFI_INFO, "Wi-Fi info"):
+        return
+    await update.message.reply_text(monitoring.get_wifi_info(), parse_mode="Markdown")
 
 
-if __name__ == "__main__":
-    main()
+async def volume(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_VOLUME_CONTROL, "Volume control"):
+        return
+    args = context.args or []
+    if not args:
+        await update.message.reply_text("Usage: /volume up|down|mute|unmute|set <0-100>")
+        return
+    action = args[0].lower()
+    value = None
+    if action == "set":
+        if len(args) < 2 or not args[1].isdigit():
+            await update.message.reply_text("Usage: /volume set <0-100>")
+            return
+        value = int(args[1])
+    await update.message.reply_text(audio.handle_volume(action, value))
+
+
+async def brightness(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_BRIGHTNESS_CONTROL, "Brightness control"):
+        return
+    args = context.args or []
+    if not args or not args[0].isdigit():
+        await update.message.reply_text("Usage: /brightness <0-100>")
+        return
+    await update.message.reply_text(display.handle_brightness(int(args[0])))
+
+
+async def logs(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_ACTIVITY_LOG, "Activity log"):
+        return
+    await update.message.reply_text(activity_log.tail(50), parse_mode="Markdown")
+
+
+async def autostart_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_AUTO_START, "Auto-start"):
+        return
+    args = context.args or []
+    if not args:
+        await update.message.reply_text(autostart.status())
+        return
+    action = args[0].lower()
+    project_dir = Path(__file__).resolve().parent
+    if action == "enable":
+        await update.message.reply_text(autostart.enable(project_dir))
+    elif action == "disable":
+        await update.message.reply_text(autostart.disable())
+    else:
+        await update.message.reply_text("Usage: /autostart [enable|disable]")
+
+
+_screenshot_jobs: dict[int, object] = {}
+
+
+async def _send_screenshot(ctx, chat_id: int):
+    try:
+        data = monitoring.capture_screenshot()
+        await ctx.bot.send_photo(chat_id=chat_id, photo=io.BytesIO(data))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def screenshot_interval(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _deny_if_disabled(update, config.ENABLE_SCREENSHOTS, "Screenshots"):
+        return
+    args = context.args or []
+    if not args:
+        await update.message.reply_text(
+            f"Usage: /screenshot_interval <seconds|stop>\n"
+            f"Current default: {config.SCREENSHOT_INTERVAL_SECONDS}s"
+        )
+        return
+    chat_id = update.effective_chat.id
+    if args[0].lower() == "stop":
+        job = _screenshot_jobs.pop(chat_id, None)
+        if job:
+            job.schedule_removal()
+            await update.message.reply_text("Scheduled screenshots stopped.")
+        else:
+            await update.message.reply_text("No scheduled screenshots running.")
+        return
+    if not args[0].isdigit():
+        await update.message.reply_text("Interval must be a number of seconds.")
+        return
+    seconds = max(10, int(args[0]))
+
+    async def _job(ctx):
+        await _send_screenshot(ctx, chat_id)
+
+    job = context.job_queue.run_repeating(_job, interval=seconds, first=seconds, name=f"shot_{chat_id}")
+    _screenshot_jobs[chat_id] = job
+    await update.message.reply_text(
+        f"Scheduled screenshots every {seconds}s. Use /screenshot_interval stop to cancel."
+    )
+
+
+# ------------------------------------------------------------------ main
+def main():
+    if not config.BOT_TOKEN or not config.AUTHORIZED_USER_ID:
+        raise SystemExit("Set BOT_TOKEN and AUTHORIZED_USER_ID in .env")
+    config.PC_ROOT.mkdir(parents=True, exist_ok=True)
+
+    app = Application.builder().token(config.BOT_TOKEN).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("help", help_cmd))
+    app.add_handler(CommandHandler("status", status))
+    app.add_handler(CommandHandler("system", system))
+    app.add_handler(CommandHandler("screenshot", screenshot))
+    app.add_handler(CommandHandler("pwd", pwd))
+    app.add_handler(CommandHandler("ls",
