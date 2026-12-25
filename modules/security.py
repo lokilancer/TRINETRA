@@ -1,120 +1,43 @@
-"""Filesystem boundary checks for TRINETRA.
-
-This module deliberately rejects symlinks and Windows junctions anywhere in a
-requested path. It is a conservative path-based defence, not a kernel-level
-sandbox: another local process with write access could still race a check and
-an operation. Keep the project root writable only by trusted Windows accounts.
-"""
-from pathlib import Path
+"""Authorization, private-chat guard, and filesystem path jail."""
+from __future__ import annotations
 import os
+from pathlib import Path
+import config
 
 
-class PathSecurityError(ValueError):
-    """Raised when a requested path is outside the configured root."""
+def is_authorized(update) -> bool:
+    user = getattr(update, "effective_user", None)
+    return bool(user and user.id == config.AUTHORIZED_USER_ID)
 
 
-SENSITIVE_PARTS = {
-    ".env",
-    ".env.example",
-    ".git",
-    ".venv",
-    "venv",
-    "__pycache__",
-    "logs",
-}
+def is_private_chat(update) -> bool:
+    chat = getattr(update, "effective_chat", None)
+    return bool(chat and chat.type == "private")
 
 
-def _is_link_or_junction(path: Path) -> bool:
+def resolve_under_root(candidate: str | Path) -> Path:
+    """Resolve a path and ensure it stays inside PC_ROOT (traversal + symlink safe)."""
+    root = config.PC_ROOT.resolve()
+    target = (root / candidate).resolve() if not Path(candidate).is_absolute() else Path(candidate).resolve()
+    if root != target and root not in target.parents:
+        raise ValueError("Path escapes PC_ROOT")
+    # Reject symlinks / junctions that point outside root
+    if target.exists() and target.is_symlink():
+        real = target.resolve()
+        if root != real and root not in real.parents:
+            raise ValueError("Symlink escapes PC_ROOT")
+    return target
+
+
+def is_protected(path: Path) -> bool:
+    """Block access to .env, config.py, bot.py, modules/, tests/, .venv/."""
+    protected_names = {".env", "config.py", "bot.py", ".gitignore", "requirements.txt"}
+    root = config.PC_ROOT.resolve()
     try:
-        if path.is_symlink():
-            return True
-        # Path.is_junction() is available in Python 3.12 on Windows.
-        is_junction = getattr(path, "is_junction", None)
-        return bool(is_junction and is_junction())
-    except (OSError, PermissionError):
-        return True
-
-
-def _is_within(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-        return True
-    except ValueError:
-        return False
-
-
-def validate_path(root: Path, base: Path, user_path: str = "") -> Path:
-    """Resolve a user path and ensure it remains within root.
-
-    Absolute paths are accepted only when they resolve under root. Relative
-    paths are resolved from base. Existing symlinks/junctions in every path
-    component are rejected, even if they point back inside root.
-    """
-    if not isinstance(user_path, str):
-        raise PathSecurityError("Invalid path.")
-    raw = user_path.strip()
-    if "\x00" in raw:
-        raise PathSecurityError("Invalid path.")
-    if raw in {"", "."}:
-        candidate = base
-    else:
-        supplied = Path(raw)
-        candidate = supplied if supplied.is_absolute() else base / supplied
-
-    try:
-        root_resolved = root.resolve(strict=True)
-        # Check the normalized lexical path first so an in-root symlink or
-        # junction is rejected before resolve() hides that path component.
-        lexical = Path(os.path.abspath(candidate))
-        lexical_root = Path(os.path.abspath(root_resolved))
-        if not _is_within(lexical, lexical_root):
-            raise PathSecurityError("Access denied: that path is outside the permitted folder.")
-        lexical_relative = lexical.relative_to(lexical_root)
-        current = lexical_root
-        for part in lexical_relative.parts:
-            current = current / part
-            if _is_link_or_junction(current):
-                raise PathSecurityError(
-                    "Access denied: symlinks and junctions are not permitted."
-                )
-        resolved = candidate.resolve(strict=False)
-    except PathSecurityError:
-        raise
-    except (OSError, RuntimeError) as exc:
-        raise PathSecurityError("That path cannot be resolved.") from exc
-
-    if not _is_within(resolved, root_resolved):
-        raise PathSecurityError("Access denied: that path is outside the permitted folder.")
-
-    return resolved
-
-
-def is_sensitive_path(root: Path, target: Path) -> bool:
-    """Return True if any component matches a protected configuration/runtime name."""
-    try:
-        relative = target.relative_to(root.resolve())
+        rel = path.resolve().relative_to(root)
     except ValueError:
         return True
-    return any(part.casefold() in SENSITIVE_PARTS for part in relative.parts)
-
-
-def safe_child_paths(root: Path, directory: Path) -> list[Path]:
-    """Return visible, validated children only; skip links and sensitive entries."""
-    children: list[Path] = []
-    try:
-        entries = list(directory.iterdir())
-    except OSError:
-        raise
-
-    for entry in entries:
-        try:
-            checked = validate_path(root, directory, entry.name)
-            if is_sensitive_path(root, checked):
-                continue
-            if _is_link_or_junction(entry):
-                continue
-            children.append(checked)
-        except (PathSecurityError, OSError, PermissionError):
-            continue
-
-    return sorted(children, key=lambda p: (not p.is_dir(), p.name.casefold()))
+    parts = set(rel.parts)
+    if parts & {"modules", "tests", ".venv", ".git"}:
+        return True
+    return rel.name in protected_names
