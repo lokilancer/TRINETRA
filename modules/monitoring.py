@@ -62,26 +62,18 @@ def capture_screenshot() -> bytes | None:
 
 # --- New: read-only process monitor ---
 def get_top_processes(limit: int = 10) -> str:
-    """Read-only top-N processes by CPU. No kill capability."""
-    for p in psutil.process_iter(["pid", "cpu_percent"]):
-        try:
-            p.cpu_percent(interval=None)
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
+    """Read-only top-N processes by memory. No kill capability."""
     procs = []
-    for p in psutil.process_iter(["pid", "name", "cpu_percent", "memory_percent"]):
+    for p in psutil.process_iter(["pid", "name", "memory_percent"]):
         try:
             procs.append(p.info)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
-    procs.sort(key=lambda x: x.get("cpu_percent") or 0, reverse=True)
-    lines = ["PID    NAME                 CPU%   MEM%"]
+    procs.sort(key=lambda x: x.get("memory_percent") or 0, reverse=True)
+    lines = ["PID    NAME                 MEM%"]
     for p in procs[:limit]:
         name = (p.get("name") or "?")[:20]
-        lines.append(
-            f"{p['pid']:<6} {name:<20} "
-            f"{p.get('cpu_percent') or 0:<6.1f} {p.get('memory_percent') or 0:<6.1f}"
-        )
+        lines.append(f"{p['pid']:<6} {name:<20} {p.get('memory_percent') or 0:<6.1f}")
     return "```\n" + "\n".join(lines) + "\n```"
 
 
